@@ -89,6 +89,7 @@ export const createServer = () => {
         .describe("Two-letter state code (e.g. CA, NY)"),
     },
     async ({ state }) => {
+      console.log("Getting alerts for state:", state);
       const stateCode = state.toUpperCase();
       const alertsUrl = `${NWS_API_BASE}/alerts?area=${stateCode}`;
       const alertsData = await makeNWSRequest<AlertsResponse>(alertsUrl);

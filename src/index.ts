@@ -1,6 +1,9 @@
 import dotenv from "dotenv";
-import express, { Request, Response } from "express";
-import cors from "cors";
+import Koa from "koa";
+import cors from "@koa/cors";
+import { Request, Response } from "koa";
+import bodyParser from "koa-bodyparser";
+import serve from "koa-static";
 import path from "path";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer } from "./create-server.js";
@@ -9,61 +12,64 @@ import { createServer } from "./create-server.js";
 dotenv.config();
 const PORT = process.env.PORT || 3000;
 
-// Initialize Express app
-const app = express();
+// Initialize Koa app
+const app = new Koa();
 
 // Middleware setup
-app.use(express.json());
-app.use(express.static(path.join(process.cwd(), "public")));
+app.use(bodyParser());
+app.use(serve(path.join(process.cwd(), "public")));
 app.use(
   cors({
-    origin: true,
-    methods: "*",
-    allowedHeaders: "Authorization, Origin, Content-Type, Accept, *",
+    origin: "*",
+    allowMethods: "*",
+    allowHeaders: "Authorization, Origin, Content-Type, Accept, *",
   })
 );
-app.options("*", cors());
 
 // Initialize transport
 const transport = new StreamableHTTPServerTransport({
   sessionIdGenerator: undefined, // set to undefined for stateless servers
 });
 
-// MCP endpoint
-app.post("/mcp", async (req: Request, res: Response) => {
-  console.log("Received MCP request:", req.body);
-  try {
-    await transport.handleRequest(req, res, req.body);
-  } catch (error) {
-    console.error("Error handling MCP request:", error);
-    if (!res.headersSent) {
-      res.status(500).json({
+// MCP endpoint middleware
+app.use(async (ctx, next) => {
+  if (ctx.path === "/mcp") {
+    if (ctx.method === "POST") {
+      console.log("Received MCP request:", ctx.request.body);
+      try {
+        // Convert Koa context to Express-like request/response for MCP transport
+
+        await transport.handleRequest(ctx.req, ctx.res, ctx.request.body);
+      } catch (error) {
+        console.error("Error handling MCP request:", error);
+        if (!ctx.headerSent) {
+          ctx.status = 500;
+          ctx.body = {
+            jsonrpc: "2.0",
+            error: {
+              code: -32603,
+              message: "Internal server error",
+            },
+            id: null,
+          };
+        }
+      }
+    } else {
+      console.log(`Received ${ctx.method} MCP request`);
+      ctx.status = 405;
+      ctx.body = {
         jsonrpc: "2.0",
         error: {
-          code: -32603,
-          message: "Internal server error",
+          code: -32000,
+          message: "Method not allowed.",
         },
         id: null,
-      });
+      };
     }
+  } else {
+    await next();
   }
 });
-
-// Method not allowed handlers
-const methodNotAllowed = (req: Request, res: Response) => {
-  console.log(`Received ${req.method} MCP request`);
-  res.status(405).json({
-    jsonrpc: "2.0",
-    error: {
-      code: -32000,
-      message: "Method not allowed.",
-    },
-    id: null,
-  });
-};
-
-app.get("/mcp", methodNotAllowed);
-app.delete("/mcp", methodNotAllowed);
 
 const { server } = createServer();
 
